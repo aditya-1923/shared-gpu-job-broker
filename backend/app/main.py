@@ -96,29 +96,41 @@ def clock(db: Session=Depends(get_db)):
     c=get_clock(db); return {"simulated_time":c.current_time.isoformat()+"Z"}
 
 @app.get("/api/costs")
-def costs(db: Session=Depends(get_db)):
+def costs(start: datetime | None = None, end: datetime | None = None, db: Session=Depends(get_db)):
     clock=get_clock(db); now=clock.current_time
-    nodes=db.scalars(select(Node)).all(); by_team={}; platform=0.0; total=0.0
+    # Naive UTC is used consistently in persisted records; normalize ISO query values.
+    start = start.replace(tzinfo=None) if start and start.tzinfo else start
+    end = end.replace(tzinfo=None) if end and end.tzinfo else end
+    window_start = start or min((n.launched_at for n in db.scalars(select(Node)).all()), default=now)
+    window_end = end or now
+    if window_end < window_start: raise HTTPException(422, "end must be greater than or equal to start")
+    nodes=db.scalars(select(Node)).all(); by_team={}; team_gpu_seconds={}; platform=0.0; total=0.0
     for n in nodes:
-        stop=n.terminated_at or (now if n.status not in ("failed",) else n.terminated_at or now)
-        elapsed=max(0,(stop-n.launched_at).total_seconds())
-        billed=max(600,elapsed)
+        stop=n.terminated_at or now
+        # Apply the 10-minute minimum to the node's lifetime, then clip billable seconds to the report window.
+        billable_end=max(stop, n.launched_at+timedelta(minutes=10))
+        bill_start=max(n.launched_at, window_start)
+        bill_end=min(billable_end, window_end)
+        billed=max(0,(bill_end-bill_start).total_seconds())
+        if billed <= 0: continue
         node_cost=billed/3600*n.hourly_rate; total+=node_cost
-        # Attribute node cost by each team's requested GPU-seconds on that node.
         jobs=db.scalars(select(Job).where(Job.node_id==n.node_id)).all()
         usage={}
         for j in jobs:
-            if j.started_at:
-                finish=j.finished_at or now
-                seconds=max(0,(finish-j.started_at).total_seconds())*j.gpus
+            if not j.started_at: continue
+            job_start=max(j.started_at, window_start)
+            job_end=min(j.finished_at or now, window_end)
+            seconds=max(0,(job_end-job_start).total_seconds())*j.gpus
+            if seconds:
                 usage[j.team]=usage.get(j.team,0)+seconds
+                team_gpu_seconds[j.team]=team_gpu_seconds.get(j.team,0)+seconds
         used=sum(usage.values())
         if used:
             alloc=node_cost*min(1.0,used/(n.total_gpus*billed))
             for team,amount in usage.items(): by_team[team]=by_team.get(team,0)+alloc*amount/used
             platform += node_cost-alloc
         else: platform+=node_cost
-    return {"window":{"from":min((n.launched_at for n in nodes),default=now).isoformat()+"Z","to":now.isoformat()+"Z"},"total_cost":round(total,4),"platform_idle_cost":round(platform,4),"teams":[{"team":t,"gpu_hours":round(sum((j.gpus*(max(0,((j.finished_at or now)-j.started_at).total_seconds()))/3600) for j in db.scalars(select(Job).where(Job.team==t,Job.started_at.is_not(None))).all()),4),"allocated_cost":round(c,4)} for t,c in sorted(by_team.items())]}
+    return {"window":{"from":window_start.isoformat()+"Z","to":window_end.isoformat()+"Z"},"total_cost":round(total,4),"platform_idle_cost":round(platform,4),"teams":[{"team":t,"gpu_hours":round(team_gpu_seconds[t]/3600,4),"allocated_cost":round(c,4)} for t,c in sorted(by_team.items())]}
 
 @app.post("/api/replay")
 def run_replay(payload: ReplayRequest, db: Session=Depends(get_db)):

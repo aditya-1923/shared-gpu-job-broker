@@ -49,7 +49,7 @@ Vite serves the dashboard at http://localhost:5173. The API defaults to http://l
 | POST | `/api/jobs/{job_id}/cancel` | Cancel queued or running job |
 | GET | `/api/queue` | View queued jobs |
 | GET | `/api/nodes` | View ready/provisioning nodes and GPU availability |
-| GET | `/api/costs` | Cost and GPU-hour report |
+| GET | `/api/costs?start=...&end=...` | Cost and GPU-hour report for an optional UTC time window |
 | POST | `/api/simulation/advance` | Advance virtual clock by N minutes |
 | GET | `/api/clock` | Current virtual time |
 | POST | `/api/replay` | Replay supplied trace and compare two policies |
