@@ -2,33 +2,52 @@ services:
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: gpu_broker
-      POSTGRES_USER: broker
-      POSTGRES_PASSWORD: broker_dev_only
-    ports: ["5432:5432"]
-    volumes: ["postgres_data:/var/lib/postgresql/data"]
+      POSTGRES_DB: ${POSTGRES_DB:-gpu_broker}
+      POSTGRES_USER: ${POSTGRES_USER:-broker}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-broker_dev_only}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U broker -d gpu_broker"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
+    restart: unless-stopped
+
   api:
     build:
       context: .
       dockerfile: backend/Dockerfile
     environment:
-      DATABASE_URL: postgresql+psycopg://broker:broker_dev_only@db:5432/gpu_broker
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-broker}:${POSTGRES_PASSWORD:-broker_dev_only}@db:5432/${POSTGRES_DB:-gpu_broker}
       TRACE_PATH: /data/01a_trace.csv
-      IDLE_TIMEOUT_MINUTES: 10
-    ports: ["8000:8000"]
+      IDLE_TIMEOUT_MINUTES: ${IDLE_TIMEOUT_MINUTES:-10}
+      ENABLE_INTERRUPTIBLE: ${ENABLE_INTERRUPTIBLE:-false}
+      CORS_ORIGINS: http://localhost:5173
+    ports:
+      - "8000:8000"
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   web:
     build:
       context: .
       dockerfile: frontend/Dockerfile
-    ports: ["5173:80"]
-    depends_on: [api]
+    ports:
+      - "5173:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   postgres_data:
