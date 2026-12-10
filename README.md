@@ -126,3 +126,10 @@ Wait time percentiles (minutes):
 | vision | 34.0 | 97.7 | 110.9 | 34.0 | 96.7 | 109.7 |
 
 Interpretation: in this particular trace, team-aware ordering slightly reduces total cost and substantially improves platform's p90/p95 wait, while vision remains the dominant source of queueing delay. The comparison is illustrative rather than a universal policy claim. Re-run after changing the scheduler or simulator; the API returns the current computed values.
+
+## Candidate time log (complete before submission)
+
+- Started: [enter actual date/time]
+- Finished: [enter actual date/time]
+- Total hands-on time, including AI-tool use: [enter actual duration]
+- Work intentionally left out: interruptible-node eviction, Alembic migrations, production-grade multi-worker locking, and deeper frontend integration tests.
